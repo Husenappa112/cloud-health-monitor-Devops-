@@ -2,7 +2,7 @@
  * Cloud Health Monitor — Runtime Backend Configuration & Presets
  * 
  * Supports three primary backend configurations:
- * 1. PRODUCTION: https://cloud-health-monitor-devops.onrender.com
+ * 1. PRODUCTION: https://cloud-health-monitor-backend.onrender.com
  * 2. LOCAL:      http://localhost:8081
  * 3. CUSTOM:     User-specified Spring Boot endpoint
  * 
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
 
-  const PRODUCTION_BACKEND = 'https://cloud-health-monitor-devops.onrender.com';
+  const PRODUCTION_BACKEND = 'https://cloud-health-monitor-backend.onrender.com';
   const LOCAL_BACKEND = 'http://localhost:8081';
 
   // Known target domains that must NEVER be treated as backend API servers
@@ -30,8 +30,9 @@
       if (stored) {
         const lower = stored.toLowerCase();
         const isBlacklisted = TARGET_DOMAINS_BLACKLIST.some(domain => lower.includes(domain));
-        if (isBlacklisted) {
-          console.warn('[CHM] Detected monitored website domain configured as backend API URL. Self-healing: removing invalid URL:', stored);
+        const isDeprecatedRender = lower.includes('cloud-health-monitor-devops.onrender.com');
+        if (isBlacklisted || isDeprecatedRender) {
+          console.warn('[CHM] Self-healing: removing stale/invalid backend API URL:', stored);
           localStorage.removeItem('CHM_API_BASE_URL');
           localStorage.removeItem('CHM_BACKEND_PRESET');
         }

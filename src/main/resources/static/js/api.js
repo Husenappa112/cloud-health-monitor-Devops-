@@ -82,7 +82,7 @@
     getBaseUrl() {
       const preset = this.getStoredPreset();
       if (preset === 'PRODUCTION') {
-        return (window.CHM_CONFIG && window.CHM_CONFIG.PRODUCTION_BACKEND) || 'https://cloud-health-monitor-devops.onrender.com';
+        return (window.CHM_CONFIG && window.CHM_CONFIG.PRODUCTION_BACKEND) || 'https://cloud-health-monitor-backend.onrender.com';
       }
       if (preset === 'LOCAL') {
         return (window.CHM_CONFIG && window.CHM_CONFIG.LOCAL_BACKEND) || 'http://localhost:8081';
@@ -97,7 +97,7 @@
           if (TARGET_BLACKLIST.some(d => lower.includes(d))) {
             localStorage.removeItem('CHM_API_BASE_URL');
             localStorage.setItem('CHM_BACKEND_PRESET', 'PRODUCTION');
-            return 'https://cloud-health-monitor-devops.onrender.com';
+            return 'https://cloud-health-monitor-backend.onrender.com';
           }
           return custom.trim().replace(/\/+$/, '');
         }
