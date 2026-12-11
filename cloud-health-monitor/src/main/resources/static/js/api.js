@@ -20,7 +20,7 @@
 
   class ApiClient {
     constructor() {
-      this.timeoutMs = 12000;
+      this.timeoutMs = 50000; // Accommodate Render free-tier cold-start (~25-40s)
       this.connectionState = 'DISCONNECTED'; // CONNECTED, CONNECTING, RECONNECTING, DISCONNECTED
       this.onConnectionStateChange = null;
       this.retryAttempts = 0;
@@ -146,6 +146,9 @@
      */
     async request(endpoint, options = {}) {
       const url = this.buildUrl(endpoint);
+      if (this.connectionState === 'DISCONNECTED' && this.retryAttempts === 0) {
+        this.setConnectionState('CONNECTING', `Connecting to ${this.getBaseUrl()}...`);
+      }
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || this.timeoutMs);
 
@@ -252,7 +255,7 @@
     async ping() {
       try {
         const start = performance.now();
-        const res = await this.request('/health', { timeoutMs: 6000 });
+        const res = await this.request('/health', { timeoutMs: 45000 });
         const latency = Math.round(performance.now() - start);
         return { online: true, latency, data: res };
       } catch (err) {
