@@ -27,6 +27,7 @@
   function sanitizeStoredBackendUrl() {
     try {
       const stored = localStorage.getItem('CHM_API_BASE_URL');
+      const preset = localStorage.getItem('CHM_BACKEND_PRESET');
       if (stored) {
         const lower = stored.toLowerCase();
         const isBlacklisted = TARGET_DOMAINS_BLACKLIST.some(domain => lower.includes(domain));
@@ -36,13 +37,12 @@
           localStorage.removeItem('CHM_API_BASE_URL');
           localStorage.removeItem('CHM_BACKEND_PRESET');
         }
+      } else if (preset === 'CUSTOM') {
+        localStorage.removeItem('CHM_BACKEND_PRESET');
       }
-      if (window.location.hostname.includes('vercel.app')) {
-        const preset = localStorage.getItem('CHM_BACKEND_PRESET');
-        if (preset === 'LOCAL') {
-          console.warn('[CHM] Clearing LOCAL preset in production Vercel environment.');
-          localStorage.removeItem('CHM_BACKEND_PRESET');
-        }
+      if (window.location.hostname.includes('vercel.app') && localStorage.getItem('CHM_BACKEND_PRESET') === 'LOCAL') {
+        console.warn('[CHM] Clearing LOCAL preset in production Vercel environment.');
+        localStorage.removeItem('CHM_BACKEND_PRESET');
       }
     } catch (e) {
       // Storage unavailable

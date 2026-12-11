@@ -138,14 +138,23 @@
 
     // Load active view data
     loadViewData(viewId);
+
+    // Resize visible ECharts instances after display transition
+    setTimeout(() => {
+      Object.values(echartsInstances).forEach(c => {
+        if (c && typeof c.resize === 'function') {
+          try { c.resize(); } catch (_) {}
+        }
+      });
+    }, 60);
   };
 
-  function loadViewData(viewId) {
+  function loadViewData(viewId, isBackgroundTick = false) {
     switch (viewId) {
       case 'overview': fetchOverview(); break;
       case 'monitors': fetchMonitors(); break;
-      case 'dashboards': fetchDashboards(); break;
-      case 'studio': initStudio(); break;
+      case 'dashboards': fetchDashboards(isBackgroundTick); break;
+      case 'studio': if (!isBackgroundTick) initStudio(); break;
       case 'http-insights': fetchHttpInsights(); break;
       case 'infrastructure': fetchInfrastructure(); break;
       case 'security': fetchSecurity(); break;
@@ -164,7 +173,7 @@
     if (refreshIntervalMs > 0) {
       refreshTimer = setInterval(() => {
         if (!isRequestInProgress) {
-          loadViewData(currentView);
+          loadViewData(currentView, true);
         }
       }, refreshIntervalMs);
     }
@@ -256,7 +265,7 @@
         <td><a href="${escapeHtml(m.url)}" target="_blank" class="mono" style="color: var(--text-link);">${escapeHtml(truncate(m.url, 38))}</a></td>
         <td><span class="badge ${getStatusCodeBadgeClass(m.lastStatusCode)}">${m.lastStatusCode || '—'}</span></td>
         <td class="mono">${m.lastResponseTimeMs != null ? m.lastResponseTimeMs + ' ms' : '—'}</td>
-        <td><span class="badge ${m.dnsStatus === 'RESOLVED' ? 'badge-up' : 'badge-down'}">${m.dnsStatus || '—'}</span></td>
+        <td><span class="badge ${(m.dnsStatus === 'RESOLVED' || m.dnsStatus === 'SUCCESS') ? 'badge-up' : 'badge-down'}">${m.dnsStatus || '—'}</span></td>
         <td>${renderSslDays(m.sslDaysRemaining, m.sslValid)}</td>
         <td style="width: 100px;">${renderUptimeBar(m.uptimePercentage)}</td>
         <td><button class="btn btn-ghost btn-sm" onclick="recheckMonitor(${m.id})">Check</button></td>
@@ -407,7 +416,7 @@
         <td><a href="${escapeHtml(m.url)}" target="_blank" class="mono" style="color: var(--text-link);">${escapeHtml(truncate(m.url, 36))}</a></td>
         <td><span class="badge ${getStatusCodeBadgeClass(m.lastStatusCode)}">${m.lastStatusCode || '—'}</span></td>
         <td class="mono">${m.lastResponseTimeMs != null ? m.lastResponseTimeMs + ' ms' : '—'}</td>
-        <td><span class="badge ${m.dnsStatus === 'RESOLVED' ? 'badge-up' : 'badge-down'}">${m.dnsStatus || '—'}</span></td>
+        <td><span class="badge ${(m.dnsStatus === 'RESOLVED' || m.dnsStatus === 'SUCCESS') ? 'badge-up' : 'badge-down'}">${m.dnsStatus || '—'}</span></td>
         <td>${renderSslDays(m.sslDaysRemaining, m.sslValid)}</td>
         <td style="width: 100px;">${renderUptimeBar(m.uptimePercentage)}</td>
         <td class="mono" style="font-size: 11px;">${formatShortTime(m.lastCheckedAt)}</td>
@@ -423,7 +432,7 @@
   }
 
   /* ── View 3: Dashboards (Grafana-Style Multi-Panel) ──────────────────────── */
-  async function fetchDashboards() {
+  async function fetchDashboards(isBackgroundTick = false) {
     isRequestInProgress = true;
     const container = document.getElementById('dashboards-container');
     try {
@@ -445,13 +454,13 @@
       }
 
       if (currentDashboardId) {
-        renderCurrentDashboard();
+        renderCurrentDashboard(isBackgroundTick);
       } else if (container) {
         container.innerHTML = renderEmptyStateHtml('No dashboards found.', 'Click "+ New Dashboard" to create one.');
       }
     } catch (err) {
       console.error('Error fetching dashboards:', err);
-      if (container) {
+      if (container && !isBackgroundTick) {
         container.innerHTML = `<div style="grid-column: span 12;">${renderErrorStateHtml('Unable to load monitoring data. Check backend connectivity.', 'fetchDashboards()')}</div>`;
       }
     } finally {
@@ -463,39 +472,45 @@
     const sel = document.getElementById('dashboard-select');
     if (!sel) return;
     currentDashboardId = parseInt(sel.value, 10);
-    renderCurrentDashboard();
+    renderCurrentDashboard(false);
   };
 
-  window.renderCurrentDashboard = async function () {
+  window.renderCurrentDashboard = async function (silentRefresh = false) {
     const container = document.getElementById('dashboards-container');
     if (!container) return;
 
     const dash = cachedDashboards.find(d => d.id === currentDashboardId);
     if (!dash || !dash.panels || dash.panels.length === 0) {
       container.innerHTML = `<div style="grid-column: span 12;">${renderEmptyStateHtml('This dashboard has no panels yet.', 'Click "+ Add Panel" to create one in the Visualization Studio.')}</div>`;
+      container.dataset.renderedSig = '';
       return;
     }
 
     const globalRange = document.getElementById('dashboard-timerange')?.value || '24h';
+    const sig = `${dash.id}:${dash.panels.map(p => p.id).join(',')}`;
+    const alreadyBuilt = silentRefresh && container.dataset.renderedSig === sig;
 
-    container.innerHTML = dash.panels.map((p, idx) => {
-      const colClass = p.gridW >= 12 ? 'panel-col-12' : (p.gridW >= 8 ? 'panel-col-8' : (p.gridW >= 6 ? 'panel-col-6' : 'panel-col-4'));
-      const domId = `chart-panel-${p.id || idx}`;
-      return `
-        <div class="panel ${colClass}" style="margin-bottom: 0;">
-          <div class="panel-header">
-            <span class="panel-title">${escapeHtml(p.title)}</span>
-            <div style="display:flex; align-items:center; gap:6px;">
-              <span class="badge badge-unknown mono">${escapeHtml(p.visualizationType)}</span>
-              <button class="btn btn-ghost btn-sm" onclick="removeDashboardPanel(${p.id})" title="Remove panel" style="padding:2px 6px; color:var(--text-muted);">&times;</button>
+    if (!alreadyBuilt) {
+      container.dataset.renderedSig = sig;
+      container.innerHTML = dash.panels.map((p, idx) => {
+        const colClass = p.gridW >= 12 ? 'panel-col-12' : (p.gridW >= 8 ? 'panel-col-8' : (p.gridW >= 6 ? 'panel-col-6' : 'panel-col-4'));
+        const domId = `chart-panel-${p.id || idx}`;
+        return `
+          <div class="panel ${colClass}" style="margin-bottom: 0;">
+            <div class="panel-header">
+              <span class="panel-title">${escapeHtml(p.title)}</span>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span class="badge badge-unknown mono">${escapeHtml(p.visualizationType)}</span>
+                <button class="btn btn-ghost btn-sm" onclick="removeDashboardPanel(${p.id})" title="Remove panel" style="padding:2px 6px; color:var(--text-muted);">&times;</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div id="${domId}" class="echarts-box" style="height: 250px; position: relative;"></div>
             </div>
           </div>
-          <div class="panel-body">
-            <div id="${domId}" class="echarts-box" style="height: 250px; position: relative;"></div>
-          </div>
-        </div>
-      `;
-    }).join('');
+        `;
+      }).join('');
+    }
 
     // Render each panel asynchronously after layout settles
     dash.panels.forEach((p, idx) => {
@@ -508,7 +523,8 @@
             type: p.visualizationType || 'TIME_SERIES',
             metric: p.metric || 'RESPONSE_TIME',
             range: globalRange || p.timeRange || '24h',
-            monitorId: p.monitorId || null
+            monitorId: p.monitorId || null,
+            silent: alreadyBuilt
           }, `panel-${p.id || idx}`);
         }
       }, 40);
@@ -563,12 +579,28 @@
     }
   }
 
+  let renderSeqCounter = 0;
+
+  function initOrReuseChart(dom, instanceKey) {
+    let chart = echartsInstances[instanceKey] || (typeof echarts !== 'undefined' ? echarts.getInstanceByDom(dom) : null);
+    if (!chart || chart.isDisposed?.()) {
+      dom.innerHTML = '';
+      chart = echarts.init(dom, 'dark');
+      echartsInstances[instanceKey] = chart;
+    }
+    return chart;
+  }
+
   /**
    * Unified Real-Data ECharts Renderer used by both Dashboards and Visualization Studio.
-   * Never fabricates fallback metrics; displays intelligent loading/empty/error states.
+   * Guards against out-of-order async overwrites via renderSeq and supports silent background updates.
    */
   async function renderVisualizationChart(dom, cfg, instanceKey) {
     if (!dom) return;
+    const seq = String(++renderSeqCounter);
+    dom.dataset.renderSeq = seq;
+    const isStale = () => dom.dataset.renderSeq !== seq || !document.body.contains(dom);
+
     const metric = cfg.metric || 'RESPONSE_TIME';
     const type = cfg.type || 'TIME_SERIES';
     const range = cfg.range || '24h';
@@ -584,15 +616,19 @@
       return;
     }
 
-    disposeChartOnDom(dom, instanceKey);
-    dom.innerHTML = renderLoadingStateHtml();
+    if (!cfg.silent) {
+      disposeChartOnDom(dom, instanceKey);
+      dom.innerHTML = renderLoadingStateHtml();
+    }
 
     try {
       // 1. GAUGE / BAR_GAUGE
       if (type === 'GAUGE' || type === 'BAR_GAUGE') {
         if (metric === 'UPTIME') {
           const summary = await window.apiClient.getSummary();
+          if (isStale()) return;
           if (!summary || (summary.totalMonitors === 0 && summary.totalChecks === 0)) {
+            disposeChartOnDom(dom, instanceKey);
             dom.innerHTML = renderEmptyStateHtml(
               'No monitoring data available yet.',
               'Waiting for the first successful monitoring result.'
@@ -605,9 +641,7 @@
           const down = summary.downCount ?? 0;
           const total = summary.totalMonitors ?? 0;
 
-          dom.innerHTML = '';
-          const chart = echarts.init(dom, 'dark');
-          echartsInstances[instanceKey] = chart;
+          const chart = initOrReuseChart(dom, instanceKey);
           chart.setOption({
             backgroundColor: 'transparent',
             title: {
@@ -633,13 +667,15 @@
               detail: { valueAnimation: true, offsetCenter: [0, '-14%'], fontSize: 22, color: '#f0f6fc', formatter: '{value}%' },
               data: [{ value: Math.round(uptime * 100) / 100 }]
             }]
-          });
+          }, true);
           return;
         }
 
         const tsData = await window.apiClient.getAnalyticsTimeseries({ monitorId, metric, range });
+        if (isStale()) return;
         const values = tsData.values || [];
         if (values.length === 0) {
+          disposeChartOnDom(dom, instanceKey);
           dom.innerHTML = renderEmptyStateHtml(
             'No data available for the selected time range.',
             'Waiting for completed monitoring checks.'
@@ -650,9 +686,7 @@
         const unit = metric === 'JVM_HEAP' ? '%' : (metric === 'JVM_THREADS' ? '' : (metric === 'SSL_DAYS' ? 'd' : ' ms'));
         const maxVal = metric === 'JVM_HEAP' ? 100 : Math.max(100, Math.ceil(latest * 1.5));
 
-        dom.innerHTML = '';
-        const chart = echarts.init(dom, 'dark');
-        echartsInstances[instanceKey] = chart;
+        const chart = initOrReuseChart(dom, instanceKey);
         chart.setOption({
           backgroundColor: 'transparent',
           series: [{
@@ -672,7 +706,7 @@
             detail: { valueAnimation: true, offsetCenter: [0, '-14%'], fontSize: 20, color: '#f0f6fc', formatter: `{value}${unit}` },
             data: [{ value: Math.round(latest * 10) / 10 }]
           }]
-        });
+        }, true);
         return;
       }
 
@@ -680,7 +714,9 @@
       if (type === 'DONUT' || type === 'PIE' || type === 'BAR_STACKED') {
         if (metric === 'SSL_DAYS') {
           const monitors = await window.apiClient.getMonitors();
+          if (isStale()) return;
           if (!monitors || monitors.length === 0) {
+            disposeChartOnDom(dom, instanceKey);
             dom.innerHTML = renderEmptyStateHtml('No monitoring data available yet.', 'Register a monitor to inspect TLS/SSL health.');
             return;
           }
@@ -691,12 +727,11 @@
             else if (m.sslValid === true) valid++;
           });
           if (valid + expiring + invalid === 0) {
+            disposeChartOnDom(dom, instanceKey);
             dom.innerHTML = renderEmptyStateHtml('No SSL certificate data yet.', 'Waiting for HTTPS check completion.');
             return;
           }
-          dom.innerHTML = '';
-          const chart = echarts.init(dom, 'dark');
-          echartsInstances[instanceKey] = chart;
+          const chart = initOrReuseChart(dom, instanceKey);
           chart.setOption({
             backgroundColor: 'transparent',
             tooltip: { trigger: 'item', backgroundColor: '#161b22', borderColor: '#30363d', textStyle: { color: '#f0f6fc' } },
@@ -712,13 +747,15 @@
                 { value: invalid, name: 'Invalid / Expired', itemStyle: { color: '#f85149' } }
               ]
             }]
-          });
+          }, true);
           return;
         }
 
         const dist = await window.apiClient.getAnalyticsDistribution({ monitorId, range });
+        if (isStale()) return;
         const total = dist.totalRecords || 0;
         if (total === 0) {
+          disposeChartOnDom(dom, instanceKey);
           dom.innerHTML = renderEmptyStateHtml('No data available for the selected time range.', 'Waiting for completed HTTP checks.');
           return;
         }
@@ -731,9 +768,7 @@
           { value: codes['failures'] || 0, name: 'Failures / Timeouts', itemStyle: { color: '#8b949e' } }
         ];
 
-        dom.innerHTML = '';
-        const chart = echarts.init(dom, 'dark');
-        echartsInstances[instanceKey] = chart;
+        const chart = initOrReuseChart(dom, instanceKey);
         if (type === 'BAR_STACKED') {
           chart.setOption({
             backgroundColor: 'transparent',
@@ -742,7 +777,7 @@
             xAxis: { type: 'category', data: sliceData.map(s => s.name), axisLine: { lineStyle: { color: '#30363d' } } },
             yAxis: { type: 'value', splitLine: { lineStyle: { color: '#21262d' } } },
             series: [{ type: 'bar', data: sliceData.map(s => ({ value: s.value, itemStyle: s.itemStyle })) }]
-          });
+          }, true);
         } else {
           chart.setOption({
             backgroundColor: 'transparent',
@@ -759,7 +794,7 @@
               label: { show: false },
               data: sliceData
             }]
-          });
+          }, true);
         }
         return;
       }
@@ -767,9 +802,11 @@
       // 3. STATUS_TIMELINE (Real historical UP / DEGRADED / DOWN checks)
       if (type === 'STATUS_TIMELINE') {
         const tlData = await window.apiClient.getAnalyticsTimeline({ monitorId, range });
+        if (isStale()) return;
         const timelines = tlData.timelines || [];
         const hasAnyChecks = timelines.some(t => t.checks && t.checks.length > 0);
         if (timelines.length === 0 || !hasAnyChecks) {
+          disposeChartOnDom(dom, instanceKey);
           dom.innerHTML = renderEmptyStateHtml(
             'No monitoring data available yet.',
             'Waiting for the first successful monitoring result.'
@@ -789,9 +826,7 @@
           });
         });
 
-        dom.innerHTML = '';
-        const chart = echarts.init(dom, 'dark');
-        echartsInstances[instanceKey] = chart;
+        const chart = initOrReuseChart(dom, instanceKey);
         chart.setOption({
           backgroundColor: 'transparent',
           tooltip: {
@@ -811,21 +846,21 @@
             symbolSize: [12, 22],
             data: points
           }]
-        });
+        }, true);
         return;
       }
 
       // 4. HEATMAP (Real hourly latency matrix)
       if (type === 'HEATMAP') {
         const hmData = await window.apiClient.getAnalyticsHeatmap({ monitorId, range });
+        if (isStale()) return;
         if (!hmData.data || hmData.data.length === 0) {
+          disposeChartOnDom(dom, instanceKey);
           dom.innerHTML = renderEmptyStateHtml('No data available for the selected time range.', 'Heatmap populates as checks accumulate.');
           return;
         }
         const maxVal = Math.max(100, ...hmData.data.map(d => d[2]));
-        dom.innerHTML = '';
-        const chart = echarts.init(dom, 'dark');
-        echartsInstances[instanceKey] = chart;
+        const chart = initOrReuseChart(dom, instanceKey);
         chart.setOption({
           backgroundColor: 'transparent',
           tooltip: { position: 'top', backgroundColor: '#161b22', borderColor: '#30363d', textStyle: { color: '#f0f6fc' } },
@@ -834,20 +869,20 @@
           yAxis: { type: 'category', data: hmData.days, splitArea: { show: true } },
           visualMap: { min: 0, max: maxVal, calculable: true, orient: 'horizontal', left: 'center', bottom: '0', inRange: { color: ['#238636', '#d29922', '#f85149'] } },
           series: [{ type: 'heatmap', data: hmData.data, label: { show: false } }]
-        });
+        }, true);
         return;
       }
 
       // 5. HISTOGRAM or LATENCY_PERCENTILES
       if (type === 'HISTOGRAM' || metric === 'LATENCY_PERCENTILES') {
         const dist = await window.apiClient.getAnalyticsDistribution({ monitorId, range });
+        if (isStale()) return;
         if (!dist.totalRecords) {
+          disposeChartOnDom(dom, instanceKey);
           dom.innerHTML = renderEmptyStateHtml('No data available for the selected time range.', 'Waiting for completed HTTP checks.');
           return;
         }
-        dom.innerHTML = '';
-        const chart = echarts.init(dom, 'dark');
-        echartsInstances[instanceKey] = chart;
+        const chart = initOrReuseChart(dom, instanceKey);
         if (metric === 'LATENCY_PERCENTILES') {
           const pct = dist.percentiles || {};
           chart.setOption({
@@ -857,7 +892,7 @@
             xAxis: { type: 'category', data: ['P50', 'P90', 'P95', 'P99'], axisLine: { lineStyle: { color: '#30363d' } } },
             yAxis: { type: 'value', name: 'ms', splitLine: { lineStyle: { color: '#21262d' } } },
             series: [{ type: 'bar', data: [pct.p50 || 0, pct.p90 || 0, pct.p95 || 0, pct.p99 || 0], itemStyle: { color: '#58a6ff', borderRadius: [4, 4, 0, 0] } }]
-          });
+          }, true);
         } else {
           const buckets = dist.latencyBuckets || {};
           const keys = Object.keys(buckets);
@@ -868,7 +903,7 @@
             xAxis: { type: 'category', data: keys, axisLine: { lineStyle: { color: '#30363d' } } },
             yAxis: { type: 'value', name: 'Checks', splitLine: { lineStyle: { color: '#21262d' } } },
             series: [{ type: 'bar', data: keys.map(k => buckets[k]), itemStyle: { color: '#a371f7', borderRadius: [4, 4, 0, 0] } }]
-          });
+          }, true);
         }
         return;
       }
@@ -876,15 +911,15 @@
       // 6. BAR_HORIZONTAL (SSL Days or Consecutive Failures per monitor)
       if (type === 'BAR_HORIZONTAL' || metric === 'SSL_DAYS' || metric === 'CONSECUTIVE_FAILURES') {
         const monitors = await window.apiClient.getMonitors();
+        if (isStale()) return;
         if (!monitors || monitors.length === 0) {
+          disposeChartOnDom(dom, instanceKey);
           dom.innerHTML = renderEmptyStateHtml('No monitoring data available yet.', 'Register a monitor to inspect metrics.');
           return;
         }
         const names = monitors.map(m => m.name);
         const vals = monitors.map(m => metric === 'SSL_DAYS' ? (m.sslDaysRemaining ?? 0) : (metric === 'CONSECUTIVE_FAILURES' ? (m.consecutiveFailures ?? 0) : (m.lastResponseTimeMs ?? 0)));
-        dom.innerHTML = '';
-        const chart = echarts.init(dom, 'dark');
-        echartsInstances[instanceKey] = chart;
+        const chart = initOrReuseChart(dom, instanceKey);
         chart.setOption({
           backgroundColor: 'transparent',
           tooltip: { trigger: 'axis', backgroundColor: '#161b22', borderColor: '#30363d', textStyle: { color: '#f0f6fc' } },
@@ -896,16 +931,18 @@
             data: vals,
             itemStyle: { color: metric === 'CONSECUTIVE_FAILURES' ? '#f85149' : '#3fb950', borderRadius: [0, 4, 4, 0] }
           }]
-        });
+        }, true);
         return;
       }
 
       // 7. STAT / TABLE / TIME_SERIES / MULTI_SERIES / AREA / BAR_VERTICAL
       const tsData = await window.apiClient.getAnalyticsTimeseries({ monitorId, metric, range });
+      if (isStale()) return;
       const timestamps = tsData.timestamps || [];
       const values = tsData.values || [];
 
       if (values.length === 0) {
+        disposeChartOnDom(dom, instanceKey);
         dom.innerHTML = renderEmptyStateHtml(
           'No data available for the selected time range.',
           'Waiting for completed monitoring checks.'
@@ -914,6 +951,7 @@
       }
 
       if (type === 'STAT') {
+        disposeChartOnDom(dom, instanceKey);
         const latest = values[values.length - 1];
         const stats = tsData.stats || {};
         dom.innerHTML = `<div style="display:flex; height:100%; align-items:center; justify-content:center; flex-direction:column; gap:6px;">
@@ -924,6 +962,7 @@
       }
 
       if (type === 'TABLE') {
+        disposeChartOnDom(dom, instanceKey);
         const rows = timestamps.slice(-15).reverse().map((t, i) => {
           const val = values[values.length - 1 - i];
           return `<tr><td class="mono">${escapeHtml(formatShortTime(t))}</td><td class="mono">${val}</td></tr>`;
@@ -939,15 +978,12 @@
       const stats = tsData.stats || {};
       const statsSub = stats.avg != null ? `Avg: ${stats.avg} · Min: ${stats.min} · Max: ${stats.max} · P95: ${stats.p95} · P99: ${stats.p99}` : '';
 
-      dom.innerHTML = '';
-      const chart = echarts.init(dom, 'dark');
-      echartsInstances[instanceKey] = chart;
+      const chart = initOrReuseChart(dom, instanceKey);
 
       const palette = ['#58a6ff', '#3fb950', '#a371f7', '#d29922', '#f778ba'];
       let series = [];
 
-      if ((type === 'TIME_SERIES' || type === 'MULTI_SERIES') && seriesByMonitor.length > 1) {
-        // Multi-series: plot each monitor cleanly on time axis
+      if ((type === 'TIME_SERIES' || type === 'MULTI_SERIES') && seriesByMonitor.length >= 1) {
         series = seriesByMonitor.map((m, idx) => ({
           name: m.monitorName || `Monitor #${m.monitorId}`,
           type: 'line',
@@ -965,7 +1001,7 @@
           xAxis: { type: 'time', axisLine: { lineStyle: { color: '#30363d' } } },
           yAxis: { type: 'value', splitLine: { lineStyle: { color: '#21262d' } } },
           series
-        });
+        }, true);
         return;
       }
 
@@ -978,7 +1014,7 @@
           xAxis: { type: 'category', data: times.slice(-15), axisLine: { lineStyle: { color: '#30363d' } } },
           yAxis: { type: 'value', splitLine: { lineStyle: { color: '#21262d' } } },
           series
-        });
+        }, true);
       } else {
         series = [{
           name: metric,
@@ -997,9 +1033,10 @@
           xAxis: { type: 'category', data: times, boundaryGap: false, axisLine: { lineStyle: { color: '#30363d' } } },
           yAxis: { type: 'value', splitLine: { lineStyle: { color: '#21262d' } } },
           series
-        });
+        }, true);
       }
     } catch (err) {
+      if (isStale()) return;
       console.error('Chart rendering error:', err);
       disposeChartOnDom(dom, instanceKey);
       dom.innerHTML = renderErrorStateHtml('Unable to load monitoring data. Check backend connectivity.');
