@@ -139,7 +139,7 @@
         <span id="warmup-msg">Backend is waking up (Render free tier cold start). Querying again in a moment...</span>
       </div>
       <div style="display:flex; gap:8px; align-items:center;">
-        <button class="btn btn-sm btn-ghost" onclick="selectBackendPreset('LOCAL')" style="color: #63b3ed;">Use Localhost (8081)</button>
+        <button class="btn btn-sm btn-ghost" onclick="selectBackendPreset('PRODUCTION')" style="color: #63b3ed;">Use Production (Render)</button>
         <button class="btn btn-sm btn-ghost" onclick="switchView('settings')" style="color: #cbd5e0;">Settings</button>
         <button class="btn btn-sm btn-ghost" onclick="refreshCurrentView()" style="color: #fbd38d;">Retry Now</button>
       </div>
@@ -800,7 +800,7 @@
             <div class="form-group">
               <label>Select Active Backend Preset:</label>
               <div class="segmented-group">
-                <button type="button" class="segmented-btn" id="btn-preset-prod" onclick="selectBackendPreset('PRODUCTION')">Production (Render)</button>
+                <button type="button" class="segmented-btn" id="btn-preset-production" onclick="selectBackendPreset('PRODUCTION')">Production (Render)</button>
                 <button type="button" class="segmented-btn" id="btn-preset-local" onclick="selectBackendPreset('LOCAL')">Localhost (8081)</button>
                 <button type="button" class="segmented-btn" id="btn-preset-custom" onclick="selectBackendPreset('CUSTOM')">Custom URL</button>
               </div>

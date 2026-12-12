@@ -184,6 +184,12 @@
           throw new Error(`Request timeout: Backend at ${this.getBaseUrl()} took longer than ${reqTimeout / 1000}s to respond.`);
         }
 
+        // If running on Vercel production and accidentally pointing to unreachable localhost:8081, recover to Render PRODUCTION
+        if (window.location.hostname.includes('vercel.app') && this.getBaseUrl().includes('localhost') && !options._isProdRecovery) {
+          this.setPreset('PRODUCTION');
+          return this.request(endpoint, Object.assign({}, options, { _isProdRecovery: true }));
+        }
+
         const helpfulMsg = `Backend unreachable at ${url} (${err.message}). Verify the Render service is deployed and running, or configure your backend URL in Settings.`;
         this.handleConnectionFailure(helpfulMsg);
         throw new Error(helpfulMsg);
