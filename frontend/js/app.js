@@ -167,7 +167,7 @@
     if (refreshTimer) clearInterval(refreshTimer);
     if (refreshIntervalMs > 0) {
       refreshTimer = setInterval(() => {
-        if (!isRequestInProgress) {
+        if (!isRequestInProgress && window.apiClient.connectionState !== 'DISCONNECTED') {
           loadViewData(currentView, true);
         }
       }, refreshIntervalMs);
@@ -188,6 +188,8 @@
       btn.style.transform = 'scale(0.95)';
       setTimeout(() => btn.style.transform = '', 150);
     }
+    window.apiClient.resetRetry();
+    window.apiClient.setConnectionState('CONNECTING', `Connecting to ${window.apiClient.getBaseUrl()}...`);
     loadViewData(currentView);
   };
 
@@ -204,13 +206,16 @@
 
       if (summary.status === 'fulfilled' && summary.value) {
         const s = summary.value;
-        setVal('kpi-total', s.totalMonitors ?? 0);
+        const totalMons = s.totalMonitors ?? 0;
+        const totalChecks = s.totalChecks ?? 0;
+        const hasChecks = totalMons > 0 && totalChecks > 0;
+        setVal('kpi-total', totalMons);
         setVal('kpi-up', s.upCount ?? 0);
         setVal('kpi-degraded', s.degradedCount ?? 0);
         setVal('kpi-down', s.downCount ?? 0);
         setVal('kpi-paused', s.pausedCount ?? 0);
-        setVal('kpi-uptime', `${s.overallUptimePercentage ?? 100.0}%`);
-        setVal('kpi-latency', `${s.avgResponseTimeMs ?? 0} ms`);
+        setVal('kpi-uptime', (hasChecks && s.overallUptimePercentage != null) ? `${s.overallUptimePercentage}%` : 'N/A');
+        setVal('kpi-latency', (hasChecks && s.avgResponseTimeMs != null) ? `${s.avgResponseTimeMs} ms` : 'N/A');
         setVal('kpi-incidents', s.activeIncidents ?? 0);
 
         const incBadge = document.getElementById('nav-badge-incidents');
@@ -218,6 +223,8 @@
           incBadge.textContent = s.activeIncidents || 0;
           incBadge.style.display = s.activeIncidents > 0 ? 'inline-flex' : 'none';
         }
+      } else if (summary.status === 'rejected') {
+        ['kpi-total','kpi-up','kpi-degraded','kpi-down','kpi-paused','kpi-uptime','kpi-latency','kpi-incidents'].forEach(id => setVal(id, '—'));
       }
 
       if (monitors.status === 'fulfilled' && Array.isArray(monitors.value)) {
@@ -225,16 +232,31 @@
         const monBadge = document.getElementById('nav-badge-monitors');
         if (monBadge) monBadge.textContent = cachedMonitors.length;
         renderOverviewMonitors(cachedMonitors);
+      } else if (monitors.status === 'rejected') {
+        const tbody = document.getElementById('overview-monitors-tbody');
+        if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; color: var(--color-down); padding: 24px;">Unable to load monitors. Check backend connectivity.</td></tr>';
       }
 
       // Render ECharts Latency Trend
       if (timeseries.status === 'fulfilled' && timeseries.value) {
         renderOverviewLatencyChart(timeseries.value);
+      } else if (timeseries.status === 'rejected') {
+        const dom = document.getElementById('overview-latency-chart');
+        if (dom) {
+          disposeChartOnDom(dom, 'overview-latency');
+          dom.innerHTML = renderErrorStateHtml('Unable to load monitoring data. Check backend connectivity.', 'refreshCurrentView()');
+        }
       }
 
       // Render ECharts Donut Distribution
       if (dist.status === 'fulfilled' && dist.value) {
         renderOverviewDonutChart(dist.value);
+      } else if (dist.status === 'rejected') {
+        const dom = document.getElementById('overview-donut-chart');
+        if (dom) {
+          disposeChartOnDom(dom, 'overview-donut');
+          dom.innerHTML = renderErrorStateHtml('Unable to load monitoring data. Check backend connectivity.', 'refreshCurrentView()');
+        }
       }
 
     } catch (err) {
@@ -1491,6 +1513,19 @@
   }
 
   window.selectBackendPreset = function (preset, updateClient = true) {
+    if (updateClient) {
+      if (preset !== 'CUSTOM') {
+        try {
+          window.apiClient.setPreset(preset);
+          showToast(`Backend preset switched to ${preset}.`, 'success');
+          refreshCurrentView();
+        } catch (err) {
+          showToast(err.message, 'error');
+          preset = window.apiClient.getStoredPreset();
+        }
+      }
+    }
+
     document.querySelectorAll('.segmented-btn').forEach(btn => btn.classList.remove('active'));
     const btn = document.getElementById(`btn-preset-${preset.toLowerCase()}`);
     if (btn) btn.classList.add('active');
@@ -1499,17 +1534,12 @@
     if (customGroup) {
       customGroup.style.display = (preset === 'CUSTOM') ? 'flex' : 'none';
     }
-
-    if (updateClient) {
-      if (preset !== 'CUSTOM') {
-        window.apiClient.setPreset(preset);
-        showToast(`Backend preset switched to ${preset}.`, 'success');
-        refreshCurrentView();
-      }
-    }
   };
 
   function renderSettings() {
+    const preset = window.apiClient.getStoredPreset();
+    selectBackendPreset(preset, false);
+
     const input = document.getElementById('settings-api-url');
     if (input) input.value = window.apiClient.getBaseUrl();
 
@@ -1534,6 +1564,10 @@
           showToast(err.message, 'error');
         }
       }
+    } else {
+      const activePreset = window.apiClient.getStoredPreset();
+      showToast(`Backend configuration active: ${activePreset} (${window.apiClient.getBaseUrl()}).`, 'success');
+      refreshCurrentView();
     }
   };
 

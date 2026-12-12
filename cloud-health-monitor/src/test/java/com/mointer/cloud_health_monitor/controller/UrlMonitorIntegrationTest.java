@@ -216,4 +216,29 @@ class UrlMonitorIntegrationTest {
 
         assertThat(repository.existsById(created.id())).isFalse();
     }
+
+    @Test
+    @DisplayName("GET /api/dashboard/summary returns zeros and null uptime/latency when empty, and allows Vercel CORS")
+    void getDashboardSummary_whenEmpty_returnsNaValuesAndCors() {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = client.get().uri("/api/dashboard/summary").retrieve().body(Map.class);
+        assertThat(summary).isNotNull();
+        assertThat(((Number) summary.get("totalMonitors")).longValue()).isZero();
+        assertThat(((Number) summary.get("upCount")).longValue()).isZero();
+        assertThat(((Number) summary.get("degradedCount")).longValue()).isZero();
+        assertThat(((Number) summary.get("downCount")).longValue()).isZero();
+        assertThat(((Number) summary.get("pausedCount")).longValue()).isZero();
+        assertThat(((Number) summary.get("activeIncidents")).longValue()).isZero();
+        assertThat(summary.get("overallUptimePercentage")).isNull();
+        assertThat(summary.get("avgResponseTimeMs")).isNull();
+
+        var corsResp = client.options().uri("/api/dashboard/summary")
+                .header("Origin", "https://cloud-health-monitor-ui.vercel.app")
+                .header("Access-Control-Request-Method", "GET")
+                .header("Access-Control-Request-Headers", "Content-Type, Authorization")
+                .retrieve().toBodilessEntity();
+        assertThat(corsResp.getStatusCode().is2xxSuccessful()).isTrue();
+        assertThat(corsResp.getHeaders().getAccessControlAllowOrigin())
+                .isEqualTo("https://cloud-health-monitor-ui.vercel.app");
+    }
 }

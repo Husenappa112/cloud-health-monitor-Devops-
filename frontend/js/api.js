@@ -30,14 +30,22 @@
       this.activeBackendPreset = this.getStoredPreset();
     }
 
+    isLocalEnvironment() {
+      const h = window.location.hostname || '';
+      return h === 'localhost' || h === '127.0.0.1' || h === '[::1]';
+    }
+
     getStoredPreset() {
       try {
         const stored = localStorage.getItem('CHM_BACKEND_PRESET');
         if (stored && ['PRODUCTION', 'LOCAL', 'CUSTOM'].includes(stored)) {
+          if (!this.isLocalEnvironment() && stored === 'LOCAL') {
+            return 'PRODUCTION';
+          }
           return stored;
         }
       } catch (e) {}
-      return (window.location.hostname.includes('vercel.app')) ? 'PRODUCTION' : 'LOCAL';
+      return this.isLocalEnvironment() ? 'LOCAL' : 'PRODUCTION';
     }
 
     setPreset(preset, customUrl = '') {
@@ -47,6 +55,9 @@
           localStorage.removeItem('CHM_API_BASE_URL');
           this.activeBackendPreset = 'PRODUCTION';
         } else if (preset === 'LOCAL') {
+          if (!this.isLocalEnvironment()) {
+            throw new Error('Localhost (8081) cannot be used from the deployed site because localhost refers to the visitor machine.');
+          }
           localStorage.setItem('CHM_BACKEND_PRESET', 'LOCAL');
           localStorage.removeItem('CHM_API_BASE_URL');
           this.activeBackendPreset = 'LOCAL';
@@ -57,7 +68,8 @@
           this.activeBackendPreset = 'CUSTOM';
         }
       } catch (e) {
-        console.error('Storage error:', e);
+        console.error('Configuration error:', e);
+        throw e;
       }
       this.resetRetry();
       this.setConnectionState('CONNECTING', 'Switching backend endpoint...');
@@ -71,13 +83,25 @@
       if (!cleaned.toLowerCase().startsWith('http://') && !cleaned.toLowerCase().startsWith('https://')) {
         cleaned = 'https://' + cleaned;
       }
-      const lower = cleaned.toLowerCase();
+      let parsed;
+      try {
+        parsed = new URL(cleaned);
+      } catch (_) {
+        throw new Error('Please enter a valid HTTP or HTTPS URL (e.g. https://cloud-health-monitor-backend.onrender.com).');
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('Only HTTP and HTTPS backend URLs are supported.');
+      }
+      if (!this.isLocalEnvironment() && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '::1')) {
+        throw new Error('Cannot configure localhost as the backend URL on a deployed site. Use your Render HTTPS URL.');
+      }
+      const lower = parsed.hostname.toLowerCase();
       for (const domain of TARGET_BLACKLIST) {
-        if (lower.includes(domain)) {
+        if (lower === domain || lower.endsWith('.' + domain)) {
           throw new Error(`"${domain}" is a monitored website target, NOT a Cloud Health Monitor backend API server! To monitor this site, use "+ Add Monitor".`);
         }
       }
-      return cleaned;
+      return parsed.origin + parsed.pathname.replace(/\/+$/, '');
     }
 
     getBaseUrl() {
@@ -184,8 +208,8 @@
           throw new Error(`Request timeout: Backend at ${this.getBaseUrl()} took longer than ${reqTimeout / 1000}s to respond.`);
         }
 
-        // If running on Vercel production and accidentally pointing to unreachable localhost:8081, recover to Render PRODUCTION
-        if (window.location.hostname.includes('vercel.app') && this.getBaseUrl().includes('localhost') && !options._isProdRecovery) {
+        // If running on a deployed host and accidentally pointing to unreachable localhost, recover to Render PRODUCTION
+        if (!this.isLocalEnvironment() && this.getBaseUrl().includes('localhost') && !options._isProdRecovery) {
           this.setPreset('PRODUCTION');
           return this.request(endpoint, Object.assign({}, options, { _isProdRecovery: true }));
         }

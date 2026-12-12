@@ -1,5 +1,6 @@
 {
   "version": 2,
   "cleanUrls": true,
+  "buildCommand": "node -e \"const u=(process.env.VITE_API_BASE_URL||process.env.REACT_APP_API_BASE_URL||'').trim(); require('fs').writeFileSync('frontend/js/env.js','window.__CHM_ENV__='+JSON.stringify({VITE_API_BASE_URL:u})+';\\n')\"",
   "outputDirectory": "frontend"
 }

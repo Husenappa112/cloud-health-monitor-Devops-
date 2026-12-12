@@ -62,20 +62,21 @@ public class DashboardController {
         summary.put("enabledCount", enabledCount);
         summary.put("pausedCount", pausedCount);
 
-        double overallUptime = 100.0;
-        if (totalMonitors > 0) {
+        long totalChecks = ((Number) summary.getOrDefault("totalChecks", 0L)).longValue();
+        Double overallUptime = null;
+        if (totalMonitors > 0 && totalChecks > 0) {
             overallUptime = Math.round(((double) (upCount + degradedCount) / totalMonitors) * 10000.0) / 100.0;
         }
         summary.put("overallUptimePercentage", overallUptime);
 
-        // Calculate average response time across active monitors
+        // Calculate average response time across active monitors (null when no latency data exists)
         List<MonitoredService> allServices = serviceRepository.findAll();
-        double avgLatency = allServices.stream()
+        OptionalDouble avgOpt = allServices.stream()
                 .filter(s -> s.getLastResponseTimeMs() != null)
                 .mapToLong(MonitoredService::getLastResponseTimeMs)
-                .average()
-                .orElse(0.0);
-        summary.put("avgResponseTimeMs", Math.round(avgLatency * 10.0) / 10.0);
+                .average();
+        Double avgLatency = avgOpt.isPresent() ? (Math.round(avgOpt.getAsDouble() * 10.0) / 10.0) : null;
+        summary.put("avgResponseTimeMs", avgLatency);
 
         long openIncidents = incidentRepository.countByStatus("OPEN");
         long ackIncidents = incidentRepository.countByStatus("ACKNOWLEDGED");
