@@ -3,6 +3,8 @@ package com.mointer.cloud_health_monitor.controller;
 import com.mointer.cloud_health_monitor.model.CreateMonitorRequest;
 import com.mointer.cloud_health_monitor.model.MonitorResponse;
 import com.mointer.cloud_health_monitor.model.UpdateMonitorRequest;
+import com.mointer.cloud_health_monitor.repository.HealthCheckRecordRepository;
+import com.mointer.cloud_health_monitor.repository.IncidentRepository;
 import com.mointer.cloud_health_monitor.repository.MonitoredServiceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +33,12 @@ class UrlMonitorIntegrationTest {
     @Autowired
     MonitoredServiceRepository repository;
 
+    @Autowired
+    HealthCheckRecordRepository recordRepository;
+
+    @Autowired
+    IncidentRepository incidentRepository;
+
     private RestClient client;
 
     @BeforeEach
@@ -38,6 +46,8 @@ class UrlMonitorIntegrationTest {
         client = RestClient.builder()
                 .baseUrl("http://localhost:" + port)
                 .build();
+        incidentRepository.deleteAll();
+        recordRepository.deleteAll();
         repository.deleteAll();
     }
 
@@ -240,5 +250,9 @@ class UrlMonitorIntegrationTest {
         assertThat(corsResp.getStatusCode().is2xxSuccessful()).isTrue();
         assertThat(corsResp.getHeaders().getAccessControlAllowOrigin())
                 .isEqualTo("https://cloud-health-monitor-ui.vercel.app");
+
+        var assetResp = client.get().uri("/js/config.js").retrieve().toEntity(String.class);
+        assertThat(assetResp.getStatusCode().is2xxSuccessful()).isTrue();
+        assertThat(assetResp.getHeaders().getCacheControl()).contains("no-cache");
     }
 }
