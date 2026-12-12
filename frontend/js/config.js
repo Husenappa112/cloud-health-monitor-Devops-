@@ -13,8 +13,16 @@
 (function () {
   'use strict';
 
-  const PRODUCTION_BACKEND = 'https://cloud-health-monitor-backend.onrender.com';
+  const ENV_URL = (
+    (window.__CHM_ENV__ && (window.__CHM_ENV__.VITE_API_BASE_URL || window.__CHM_ENV__.REACT_APP_API_BASE_URL)) ||
+    ''
+  ).trim().replace(/\/+$/, '');
+
+  const PRODUCTION_BACKEND = ENV_URL || 'https://cloud-health-monitor-backend.onrender.com';
   const LOCAL_BACKEND = 'http://localhost:8081';
+
+  const hostname = window.location.hostname || '';
+  const isLocalhost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
 
   // Known target domains that must NEVER be treated as backend API servers
   const TARGET_DOMAINS_BLACKLIST = [
@@ -40,11 +48,11 @@
       } else if (preset === 'CUSTOM') {
         localStorage.removeItem('CHM_BACKEND_PRESET');
       }
-      if (window.location.hostname.includes('vercel.app')) {
+      if (!isLocalhost) {
         const curPreset = localStorage.getItem('CHM_BACKEND_PRESET');
         const curUrl = (localStorage.getItem('CHM_API_BASE_URL') || '').toLowerCase();
         if (curPreset === 'LOCAL' || curUrl.includes('localhost') || curUrl.includes('127.0.0.1')) {
-          console.warn('[CHM] Clearing localhost configuration in production Vercel environment.');
+          console.warn('[CHM] Clearing localhost configuration on deployed origin:', hostname);
           localStorage.removeItem('CHM_BACKEND_PRESET');
           localStorage.removeItem('CHM_API_BASE_URL');
         }
@@ -57,13 +65,11 @@
   // Run cleanup before initialization
   sanitizeStoredBackendUrl();
 
-  const isVercel = window.location.hostname.includes('vercel.app');
-  const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-
   window.CHM_CONFIG = {
     PRODUCTION_BACKEND,
     LOCAL_BACKEND,
-    defaultBackend: isVercel ? PRODUCTION_BACKEND : (isLocalhost ? LOCAL_BACKEND : '')
+    isLocalhost,
+    defaultBackend: isLocalhost ? LOCAL_BACKEND : PRODUCTION_BACKEND
   };
 
   if (!window.__API_BASE_URL__) {
