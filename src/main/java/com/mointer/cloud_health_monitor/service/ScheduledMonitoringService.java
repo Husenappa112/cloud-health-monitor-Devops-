@@ -82,6 +82,8 @@ public class ScheduledMonitoringService {
                 executorService.submit(() -> {
                     try {
                         checkService(svc.getId());
+                    } catch (Throwable t) {
+                        log.error("Scheduled check failed unexpectedly for service {}: {}", svc.getId(), t.getMessage());
                     } finally {
                         inFlightChecks.remove(svc.getId());
                     }
@@ -97,6 +99,8 @@ public class ScheduledMonitoringService {
                 executorService.submit(() -> {
                     try {
                         checkService(svc.getId());
+                    } catch (Throwable t) {
+                        log.error("Manual trigger check failed unexpectedly for service {}: {}", svc.getId(), t.getMessage());
                     } finally {
                         inFlightChecks.remove(svc.getId());
                     }
