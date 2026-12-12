@@ -20,12 +20,13 @@
 
   class ApiClient {
     constructor() {
-      this.timeoutMs = 50000; // Accommodate Render free-tier cold-start (~25-40s)
+      this.timeoutMs = 65000; // Accommodate Render free-tier cold-start (~30-55s)
       this.connectionState = 'DISCONNECTED'; // CONNECTED, CONNECTING, RECONNECTING, DISCONNECTED
       this.onConnectionStateChange = null;
       this.retryAttempts = 0;
       this.maxRetryAttempts = 5;
       this.retryTimer = null;
+      this.lastFailureAt = 0;
       this.activeBackendPreset = this.getStoredPreset();
     }
 
@@ -150,7 +151,13 @@
         this.setConnectionState('CONNECTING', `Connecting to ${this.getBaseUrl()}...`);
       }
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || this.timeoutMs);
+      const reqTimeout = options.timeoutMs || this.timeoutMs;
+      const timeoutId = setTimeout(() => controller.abort(), reqTimeout);
+      const warmupTimer = setTimeout(() => {
+        if (this.getStoredPreset() === 'PRODUCTION') {
+          this.setConnectionState('RECONNECTING', 'Backend is waking up from Render free-tier sleep (typically 30–50s)...');
+        }
+      }, 4500);
 
       const headers = Object.assign({
         'Accept': 'application/json',
@@ -171,9 +178,10 @@
         response = await fetch(url, fetchOptions);
       } catch (err) {
         clearTimeout(timeoutId);
+        clearTimeout(warmupTimer);
         if (err.name === 'AbortError') {
-          this.handleConnectionFailure(`Request timed out after ${this.timeoutMs / 1000}s. Backend might be starting up from cold start.`);
-          throw new Error(`Request timeout: Backend at ${this.getBaseUrl()} took longer than ${this.timeoutMs / 1000}s to respond.`);
+          this.handleConnectionFailure(`Request timed out after ${reqTimeout / 1000}s. Backend might be starting up from cold start.`);
+          throw new Error(`Request timeout: Backend at ${this.getBaseUrl()} took longer than ${reqTimeout / 1000}s to respond.`);
         }
 
         const helpfulMsg = `Backend unreachable at ${url} (${err.message}). Verify the Render service is deployed and running, or configure your backend URL in Settings.`;
@@ -181,6 +189,7 @@
         throw new Error(helpfulMsg);
       } finally {
         clearTimeout(timeoutId);
+        clearTimeout(warmupTimer);
       }
 
       const contentType = response.headers.get('content-type') || '';
@@ -240,12 +249,17 @@
     }
 
     handleConnectionFailure(reason) {
+      const now = Date.now();
+      if (now - this.lastFailureAt < 3000) {
+        return; // Debounce burst failures from parallel Promise.allSettled requests
+      }
+      this.lastFailureAt = now;
       this.retryAttempts++;
       if (this.retryAttempts <= this.maxRetryAttempts) {
         const delay = Math.min(30000, Math.pow(2, this.retryAttempts) * 1000); // 2s, 4s, 8s, 16s, 30s
-        this.setConnectionState('RECONNECTING', `${reason} Retrying in ${delay / 1000}s (Attempt ${this.retryAttempts}/${this.maxRetryAttempts})...`);
+        this.setConnectionState('RECONNECTING', `${reason} Auto-retrying in ${delay / 1000}s (Attempt ${this.retryAttempts}/${this.maxRetryAttempts})...`);
       } else {
-        this.setConnectionState('DISCONNECTED', `${reason} Max retry attempts reached. Check backend configuration or test ping in Settings.`);
+        this.setConnectionState('DISCONNECTED', `${reason} Auto-refresh continues probing every 10s, or click Retry Now.`);
       }
     }
 
@@ -255,7 +269,7 @@
     async ping() {
       try {
         const start = performance.now();
-        const res = await this.request('/health', { timeoutMs: 45000 });
+        const res = await this.request('/health', { timeoutMs: 60000 });
         const latency = Math.round(performance.now() - start);
         return { online: true, latency, data: res };
       } catch (err) {
