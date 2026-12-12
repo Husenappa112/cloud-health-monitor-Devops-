@@ -40,9 +40,14 @@
       } else if (preset === 'CUSTOM') {
         localStorage.removeItem('CHM_BACKEND_PRESET');
       }
-      if (window.location.hostname.includes('vercel.app') && localStorage.getItem('CHM_BACKEND_PRESET') === 'LOCAL') {
-        console.warn('[CHM] Clearing LOCAL preset in production Vercel environment.');
-        localStorage.removeItem('CHM_BACKEND_PRESET');
+      if (window.location.hostname.includes('vercel.app')) {
+        const curPreset = localStorage.getItem('CHM_BACKEND_PRESET');
+        const curUrl = (localStorage.getItem('CHM_API_BASE_URL') || '').toLowerCase();
+        if (curPreset === 'LOCAL' || curUrl.includes('localhost') || curUrl.includes('127.0.0.1')) {
+          console.warn('[CHM] Clearing localhost configuration in production Vercel environment.');
+          localStorage.removeItem('CHM_BACKEND_PRESET');
+          localStorage.removeItem('CHM_API_BASE_URL');
+        }
       }
     } catch (e) {
       // Storage unavailable
